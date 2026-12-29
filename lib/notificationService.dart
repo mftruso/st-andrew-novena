@@ -9,6 +9,8 @@ import 'package:timezone/timezone.dart' as tz;
 
 const int notificationsPerDay = 15;
 const int notificationDays = 4;
+const int annualReminderId = notificationDays * notificationsPerDay;
+const String annualReminderKey = 'annual_reminder_enabled';
 const int maxPendingNotifications =
     64; // iOS per-app cap on pending local notifications
 
@@ -103,14 +105,32 @@ class NotificationService {
     debugPrint('notification tapped: ${response?.payload}');
   }
 
-  /// Schedules one-shot notifications hourly from 7 a.m. to 9 p.m. for
-  /// today and the next [notificationDays] - 1 days, skipping times that have
-  /// already passed. IDs are `day * notificationsPerDay + slot`. With
-  /// [skipToday], nothing is scheduled for today.
-  Future<void> scheduleNotifications({bool skipToday = false}) async {
+  /// The annual reminder repeats even after the four-day window of hourly
+  /// one-shots expires. [skipToday] applies only to the hourly reminders.
+  Future<void> scheduleNotifications({
+    bool skipToday = false,
+    bool hourly = true,
+    bool annual = false,
+  }) async {
     final tz.TZDateTime now = _now();
-    debugPrint('scheduling notifications (now: $now, skipToday: $skipToday)');
+    tz.TZDateTime? nextStart;
+    if (annual) {
+      nextStart = tz.TZDateTime(tz.local, now.year, 11, 30, 7);
+      if (!nextStart.isAfter(now)) {
+        nextStart = tz.TZDateTime(tz.local, now.year + 1, 11, 30, 7);
+      }
+      await flutterLocalNotificationsPlugin.zonedSchedule(
+        id: annualReminderId,
+        title: notificationTitle,
+        body: annualReminderBody,
+        scheduledDate: nextStart,
+        notificationDetails: platformChannelSpecifics,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.dateAndTime,
+      );
+    }
 
+    if (!hourly) return;
     for (int day = 0; day < notificationDays; day++) {
       if (day == 0 && skipToday) {
         continue;
@@ -123,7 +143,8 @@ class NotificationService {
           now.day + day,
           7 + slot,
         );
-        if (!scheduledTime.isAfter(now)) {
+        // The annual reminder replaces the 7 a.m. slot on November 30.
+        if (!scheduledTime.isAfter(now) || scheduledTime == nextStart) {
           continue;
         }
         final int id = day * notificationsPerDay + slot;
@@ -140,21 +161,20 @@ class NotificationService {
     }
   }
 
-  /// Brings scheduled notifications in line with the stored preferences:
-  /// cancels everything, then (if enabled) schedules the rolling window of
-  /// notifications, skipping today when today's 15 prayers are complete.
+  /// Rebuild both schedules from their independent settings.
   Future<void> syncNotifications() async {
     await cancelAllNotifications();
 
     final prefs = await SharedPreferences.getInstance();
-    final bool notificationsEnabled =
-        prefs.getBool('notifications_enabled') ?? false;
-    if (!notificationsEnabled) {
-      debugPrint('notifications disabled, nothing scheduled');
-      return;
-    }
+    final hourly = prefs.getBool('notifications_enabled') ?? false;
+    final annual = prefs.getBool(annualReminderKey) ?? false;
+    if (!hourly && !annual) return;
 
-    await scheduleNotifications(skipToday: _prayersCompleteToday(prefs));
+    await scheduleNotifications(
+      hourly: hourly,
+      annual: annual,
+      skipToday: hourly && _prayersCompleteToday(prefs),
+    );
   }
 
   bool _prayersCompleteToday(SharedPreferences prefs) {

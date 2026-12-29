@@ -29,6 +29,11 @@ List<bool> beadsFilled(WidgetTester tester) => [
 ];
 
 void main() {
+  // Load bundled fonts before any widget mounts, as main() does. Otherwise
+  // the system font change can schedule a frame during the first teardown.
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(preloadFonts);
+
   late MockNotificationService mockNotificationService;
 
   setUp(() {
@@ -198,6 +203,9 @@ void main() {
     verify(mockNotificationService.syncNotifications()).called(1);
   });
 
+  final hourly = find.byKey(const ValueKey('hourly-reminders'));
+  final annual = find.byKey(const ValueKey('annual-reminder'));
+
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(find.byType(PopupMenuButton));
     await tester.pumpAndSettle();
@@ -217,7 +225,7 @@ void main() {
 
     await openSettings(tester);
 
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(tester.widget<Switch>(hourly).value, isFalse);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('notifications_enabled'), isFalse);
     verify(mockNotificationService.syncNotifications()).called(1);
@@ -234,7 +242,7 @@ void main() {
 
     await openSettings(tester);
 
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(tester.widget<Switch>(hourly).value, isTrue);
     verifyNever(mockNotificationService.syncNotifications());
   });
 
@@ -249,9 +257,9 @@ void main() {
     final permission = Completer<void>();
     when(mockNotificationService.requestPermissions())
         .thenAnswer((_) => permission.future);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(hourly);
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(tester.widget<Switch>(hourly).value, isTrue);
     verify(mockNotificationService.syncNotifications()).called(1);
 
     when(mockNotificationService.hasPermission())
@@ -259,12 +267,12 @@ void main() {
     permission.complete();
     await tester.pumpAndSettle();
 
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(tester.widget<Switch>(hourly).value, isFalse);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('notifications_enabled'), isFalse);
     // one resync, which cancels what was scheduled
     verify(mockNotificationService.syncNotifications()).called(1);
-    expect(find.text('Notifications Enabled'), findsNothing);
+    expect(find.text('Hourly notifications enabled'), findsNothing);
     expect(find.textContaining('turned off for this app'), findsOneWidget);
   });
 
@@ -282,7 +290,7 @@ void main() {
     final permission = Completer<void>();
     when(mockNotificationService.requestPermissions())
         .thenAnswer((_) => permission.future);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(hourly);
     await tester.pumpAndSettle();
 
     // syncs right away, without waiting for the permission answer
@@ -291,23 +299,70 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('notifications_enabled'), isTrue);
 
-    expect(find.text('Notifications Enabled'), findsNothing);
+    expect(find.text('Hourly notifications enabled'), findsNothing);
 
     // and again once it's answered, since iOS dropped what was scheduled
     permission.complete();
     await tester.pump();
     verify(mockNotificationService.syncNotifications()).called(1);
     await tester.pump();
-    expect(find.text('Notifications Enabled'), findsOneWidget);
+    expect(find.text('Hourly notifications enabled'), findsOneWidget);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(hourly);
     await tester.pumpAndSettle();
 
     // turning notifications off doesn't ask again
     verifyNever(mockNotificationService.requestPermissions());
     verify(mockNotificationService.syncNotifications()).called(1);
     expect(prefs.getBool('notifications_enabled'), isFalse);
+  });
+
+  testWidgets('annual reminder can be enabled on its own and turned off', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(MyApp());
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    clearInteractions(mockNotificationService);
+
+    expect(tester.widget<Switch>(annual).value, isFalse);
+    await tester.tap(annual);
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(annualReminderKey), isTrue);
+    expect(tester.widget<Switch>(hourly).value, isFalse);
+    verify(mockNotificationService.requestPermissions()).called(1);
+    verify(mockNotificationService.syncNotifications()).called(2);
+
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    expect(tester.widget<Switch>(annual).value, isTrue);
+    clearInteractions(mockNotificationService);
+    await tester.tap(annual);
+    await tester.pumpAndSettle();
+
+    expect(prefs.getBool(annualReminderKey), isFalse);
+    verifyNever(mockNotificationService.requestPermissions());
+    verify(mockNotificationService.syncNotifications()).called(1);
+  });
+
+  testWidgets('revoked permission turns off an annual-only reminder', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({annualReminderKey: true});
+    when(mockNotificationService.hasPermission())
+        .thenAnswer((_) async => false);
+    await tester.pumpWidget(MyApp());
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(annualReminderKey), isFalse);
+    expect(tester.widget<Switch>(annual).value, isFalse);
+    expect(find.textContaining('turned off for this app'), findsOneWidget);
   });
 
   testWidgets('the about menu item opens the about page', (

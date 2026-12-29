@@ -121,12 +121,29 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     final Set<int> before = expectedIds();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byKey(const ValueKey('hourly-reminders')));
     await tester.pumpAndSettle();
 
     expect(await waitForPending(before), pendingBetween(before));
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('notifications_enabled'), isTrue);
+  });
+
+  testWidgets('annual reminder persists on resync and can be disabled', (
+    WidgetTester tester,
+  ) async {
+    await launchApp(tester);
+    final prefs = await SharedPreferences.getInstance();
+    final service = getIt<NotificationService>();
+    await prefs.setBool(annualReminderKey, true);
+    await service.syncNotifications();
+    expect(await pendingIds(), {annualReminderId});
+    await service.syncNotifications();
+    expect(await pendingIds(), {annualReminderId});
+
+    await prefs.setBool(annualReminderKey, false);
+    await service.syncNotifications();
+    expect(await pendingIds(), isEmpty);
   });
 
   testWidgets("praying 15 times clears today's reminders", (

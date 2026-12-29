@@ -52,7 +52,7 @@ void main() {
   }
 
   // Returns {id: scheduledDate} for every zonedSchedule call, and checks
-  // that each call is a one-shot (no matchDateTimeComponents) with a unique id.
+  // that only the annual reminder repeats and every id is unique.
   Map<int, tz.TZDateTime> captureSchedules() {
     final captured = verify(
       mockFlutterLocalNotificationsPlugin.zonedSchedule(
@@ -68,8 +68,11 @@ void main() {
     ).captured;
     final result = <int, tz.TZDateTime>{};
     for (int i = 0; i < captured.length; i += 3) {
-      expect(captured[i + 2], isNull);
       final id = captured[i] as int;
+      expect(
+        captured[i + 2],
+        id == annualReminderId ? DateTimeComponents.dateAndTime : null,
+      );
       expect(result.containsKey(id), isFalse, reason: 'duplicate id $id');
       result[id] = captured[i + 1] as tz.TZDateTime;
     }
@@ -139,16 +142,13 @@ void main() {
 
     test('never exceeds the iOS cap of pending notifications', () async {
       expect(
-        notificationDays * notificationsPerDay,
+        notificationDays * notificationsPerDay + 1,
         lessThanOrEqualTo(maxPendingNotifications),
       );
 
       // 06:00 is the worst case: every slot of every day is still ahead.
-      await serviceAt(6).scheduleNotifications();
-      expect(
-        captureSchedules().length,
-        lessThanOrEqualTo(maxPendingNotifications),
-      );
+      await serviceAt(6).scheduleNotifications(annual: true);
+      expect(captureSchedules(), hasLength(61));
     });
 
     test('rolls over month and year boundaries', () async {
@@ -271,6 +271,80 @@ void main() {
       final schedules = captureSchedules();
       expect(schedules.length, 56);
       expect(schedules.values.where((t) => t.day == 3).length, 11);
+    });
+  });
+
+  group('annual reminder', () {
+    test(
+      'works without hourly reminders and uses local time across DST',
+      () async {
+        SharedPreferences.setMockInitialValues({annualReminderKey: true});
+        final service = NotificationService(
+          plugin: mockFlutterLocalNotificationsPlugin,
+          now: () => tz.TZDateTime(newYork, 2026, 7, 1, 12),
+        );
+
+        await service.syncNotifications();
+
+        expect(captureSchedules(), {
+          annualReminderId: tz.TZDateTime(newYork, 2026, 11, 30, 7),
+        });
+      },
+    );
+
+    test(
+      'at the start time, schedules next year rather than firing again',
+      () async {
+        SharedPreferences.setMockInitialValues({annualReminderKey: true});
+        await NotificationService(
+          plugin: mockFlutterLocalNotificationsPlugin,
+          now: () => tz.TZDateTime(newYork, 2027, 11, 30, 7),
+        ).syncNotifications();
+
+        expect(captureSchedules(), {
+          annualReminderId: tz.TZDateTime(newYork, 2028, 11, 30, 7),
+        });
+      },
+    );
+
+    test('replaces only the November 30 hourly slot at 7 a.m.', () async {
+      SharedPreferences.setMockInitialValues({
+        'notifications_enabled': true,
+        annualReminderKey: true,
+      });
+      await NotificationService(
+        plugin: mockFlutterLocalNotificationsPlugin,
+        now: () => tz.TZDateTime(newYork, 2026, 11, 29, 6),
+      ).syncNotifications();
+
+      final schedules = captureSchedules();
+      expect(schedules, hasLength(60));
+      expect(
+        schedules[annualReminderId],
+        tz.TZDateTime(newYork, 2026, 11, 30, 7),
+      );
+      expect(schedules.containsKey(idFor(1, 0)), isFalse);
+      expect(schedules[idFor(1, 1)], tz.TZDateTime(newYork, 2026, 11, 30, 8));
+      expect(schedules[idFor(2, 0)], dec(1, 7));
+      expect(schedules.values.toSet(), hasLength(60));
+    });
+
+    test('completing prayers leaves next year scheduled', () async {
+      SharedPreferences.setMockInitialValues({
+        'notifications_enabled': true,
+        annualReminderKey: true,
+        'counter': 15,
+        'last_updated': '2026-12-03 09:00:00.000',
+      });
+      await serviceAt(10).syncNotifications();
+
+      final schedules = captureSchedules();
+      expect(schedules, hasLength(46));
+      expect(
+        schedules[annualReminderId],
+        tz.TZDateTime(newYork, 2027, 11, 30, 7),
+      );
+      expect(schedules.values.where((t) => t.day == 3), isEmpty);
     });
   });
 

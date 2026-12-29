@@ -23,3 +23,4 @@ var platformChannelSpecifics = NotificationDetails(
 
 const notificationTitle = 'Oremus';
 const notificationBody = 'Pray the St. Andrew Novena';
+const annualReminderBody = 'The St. Andrew Novena begins today.';

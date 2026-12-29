@@ -747,12 +747,19 @@ class MockNotificationService extends _i1.Mock
       );
 
   @override
-  _i3.Future<void> scheduleNotifications({bool? skipToday = false}) =>
-      (super.noSuchMethod(
-        Invocation.method(#scheduleNotifications, [], {#skipToday: skipToday}),
-        returnValue: _i3.Future<void>.value(),
-        returnValueForMissingStub: _i3.Future<void>.value(),
-      ) as _i3.Future<void>);
+  _i3.Future<void> scheduleNotifications({
+    bool? skipToday = false,
+    bool? hourly = true,
+    bool? annual = false,
+  }) => (super.noSuchMethod(
+    Invocation.method(#scheduleNotifications, [], {
+      #skipToday: skipToday,
+      #hourly: hourly,
+      #annual: annual,
+    }),
+    returnValue: _i3.Future<void>.value(),
+    returnValueForMissingStub: _i3.Future<void>.value(),
+  ) as _i3.Future<void>);
 
   @override
   _i3.Future<void> syncNotifications() => (super.noSuchMethod(

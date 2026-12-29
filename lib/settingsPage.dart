@@ -14,19 +14,31 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingPagesState extends State<SettingsPage> {
   bool _notificationsEnabled = false;
+  bool _annualReminderEnabled = false;
 
   Future _initializeSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    bool? notificationsEnabled = prefs.getBool('notifications_enabled');
+    if (!mounted) return;
     setState(() {
-      _notificationsEnabled = notificationsEnabled ?? false;
+      _notificationsEnabled = prefs.getBool('notifications_enabled') ?? false;
+      _annualReminderEnabled = prefs.getBool(annualReminderKey) ?? false;
     });
     await _turnOffIfNotPermitted();
   }
 
-  Future _storeNotificationPreferences(value) async {
+  Future<void> _setReminder(bool value, {required bool annual}) async {
+    setState(() {
+      if (annual) {
+        _annualReminderEnabled = value;
+      } else {
+        _notificationsEnabled = value;
+      }
+    });
+    if (!value) _showToast(context, false, annual: annual);
+
+    final key = annual ? annualReminderKey : 'notifications_enabled';
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('notifications_enabled', value);
+    await prefs.setBool(key, value);
     if (value) {
       // Not awaited: the dialog can stay up. iOS drops notifications
       // scheduled before permission is granted, so resync once it's answered.
@@ -36,8 +48,8 @@ class _SettingPagesState extends State<SettingsPage> {
         }
         await getIt<NotificationService>().syncNotifications();
         // unless it was switched back off while the dialog was up
-        if (mounted && _notificationsEnabled) {
-          _showToast(context, true);
+        if (mounted && (prefs.getBool(key) ?? false)) {
+          _showToast(context, true, annual: annual);
         }
       });
     }
@@ -49,17 +61,21 @@ class _SettingPagesState extends State<SettingsPage> {
   /// settings. Returns whether it turned them off.
   Future<bool> _turnOffIfNotPermitted() async {
     final prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool('notifications_enabled') ?? false) ||
-        await getIt<NotificationService>().hasPermission()) {
+    final enabled =
+        (prefs.getBool('notifications_enabled') ?? false) ||
+        (prefs.getBool(annualReminderKey) ?? false);
+    if (!enabled || await getIt<NotificationService>().hasPermission()) {
       return false;
     }
     await prefs.setBool('notifications_enabled', false);
+    await prefs.setBool(annualReminderKey, false);
     await getIt<NotificationService>().syncNotifications();
     if (!mounted) {
       return true;
     }
     setState(() {
       _notificationsEnabled = false;
+      _annualReminderEnabled = false;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -91,57 +107,42 @@ class _SettingPagesState extends State<SettingsPage> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: maxContentWidth),
-          child: Padding(
-            padding: const EdgeInsets.all(10.0),
-
-            // We use [Builder] here to use a [context] that is a descendant of [Scaffold] for showToast to work
-            child: Builder(
-              builder: (context) => Column(
-                children: <Widget>[
-                  ListTile(
-                    title: Text('Notifications'),
-                    trailing: Switch(
-                      value: _notificationsEnabled,
-                      onChanged: (value) async {
-                        setState(() {
-                          _notificationsEnabled = value;
-                        });
-                        // enabling is confirmed once permission is answered
-                        if (!value) {
-                          _showToast(context, value);
-                        }
-                        await _storeNotificationPreferences(value);
-                      },
-                    ),
-                  ),
-                  ListTile(
-                    dense: true,
-                    title: Text(
-                      'Enables hourly notifications until the prayer is completed 15 times daily. Notifications resume at 7 a.m. each day.',
-                      style: Theme.of(context).textTheme.bodyLarge
-                          ?.copyWith(fontSize: 18, height: 1.4),
-                    ),
-                  ),
-                ],
+          child: ListView(
+            padding: const EdgeInsets.all(10),
+            children: [
+              ListTile(
+                title: Text('Hourly notifications'),
+                subtitle: Text(
+                  'Remind me every hour from 7 a.m. to 9 p.m. until I have prayed 15 times that day.',
+                ),
+                trailing: Switch(
+                  key: const ValueKey('hourly-reminders'),
+                  value: _notificationsEnabled,
+                  onChanged: (value) => _setReminder(value, annual: false),
+                ),
               ),
-            ),
+              ListTile(
+                title: Text('Annual reminder'),
+                subtitle: Text(
+                  'Remind me to begin the St. Andrew Novena every November 30 at 7 a.m.',
+                ),
+                trailing: Switch(
+                  key: const ValueKey('annual-reminder'),
+                  value: _annualReminderEnabled,
+                  onChanged: (value) => _setReminder(value, annual: true),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  void _showToast(BuildContext context, bool notificationsEnabled) {
-    debugPrint(
-      'notification setting set to: ' + notificationsEnabled.toString(),
-    );
-    final scaffold = ScaffoldMessenger.of(context);
-    scaffold.showSnackBar(
-      SnackBar(
-        content: notificationsEnabled
-            ? Text('Notifications Enabled')
-            : Text('Notifications Disabled'),
-      ),
+  void _showToast(BuildContext context, bool enabled, {required bool annual}) {
+    final name = annual ? 'Annual reminder' : 'Hourly notifications';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text("$name ${enabled ? 'enabled' : 'disabled'}")),
     );
   }
 }

@@ -19,6 +19,7 @@ Pretty simple! Just like this prayer.
 - Tap the Amen button to increment the prayer count
 - Prayer count refreshes each day
 - Notifications can be enabled to remind you to pray periodically throughout the day. They start each day at 7 a.m. Once you've completed the prayer 15 times, notifications pause until the next day.
+- An optional annual reminder on November 30 at 7 a.m. local time can be enabled independently of the hourly reminders. If both are on, only the annual reminder is scheduled for that hour.
 
 ## Development
 
